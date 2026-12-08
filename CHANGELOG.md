@@ -25,6 +25,12 @@ All notable changes to ChatGPT Chat Manager are documented here. This project us
 - Settings footer and manifest version bumped to 1.1.0.
 - README rewritten for public distribution.
 
+### Security
+
+- Cached chat metadata is bound to the signed-in ChatGPT account and is not shown when the account changes or cannot be verified.
+- Background actions validate message types, action kinds, chat IDs, project IDs, and API paths before making a request.
+- Mutations re-check the current account before running, and the access token remains in memory only.
+
 ### Fixed
 
 - Expand-all after collapse-all no longer leaves months collapsed.

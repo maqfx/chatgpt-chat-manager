@@ -2,7 +2,8 @@
 'use strict';
 
 const PAGE = 150;
-const CACHE_KEY = 'cache:v1';
+const CACHE_KEY = 'cache:v2';
+const LEGACY_CACHE_KEY = 'cache:v1';
 const SETTINGS_KEY = 'settings:v1';
 const COLLAPSED_KEY = 'chat-manager-collapsed';
 
@@ -64,6 +65,7 @@ const els = {
 const state = {
   chats: [],
   projects: [],
+  accountId: '',
   syncedAt: 0,
   deep: false,
   filter: { type: 'all' },
@@ -82,6 +84,8 @@ const state = {
   move: null,
   port: null,
   connected: false,
+  identityWaiter: null,
+  identityPending: false,
   syncing: false,
   busy: false,
   busyRetry: false,
@@ -320,27 +324,70 @@ async function saveSettings() {
   }
 }
 
-async function loadCache() {
+async function readCache() {
+  let stored;
   try {
-    const stored = await chrome.storage.local.get(CACHE_KEY);
-    const cache = stored[CACHE_KEY];
-    if (!cache || !Array.isArray(cache.chats)) return;
-    state.chats = cache.chats;
-    state.projects = Array.isArray(cache.projects) ? cache.projects : [];
-    state.syncedAt = cache.syncedAt || 0;
-    state.deep = !!cache.deep;
-    renderAll();
+    stored = await chrome.storage.local.get([CACHE_KEY, LEGACY_CACHE_KEY]);
   } catch {
-    // Ignore corrupt cache.
+    return null;
   }
+
+  const staleKeys = [];
+  if (stored[LEGACY_CACHE_KEY] !== undefined) staleKeys.push(LEGACY_CACHE_KEY);
+
+  const cache = stored[CACHE_KEY];
+  const valid =
+    cache &&
+    Array.isArray(cache.chats) &&
+    typeof cache.accountId === 'string' &&
+    cache.accountId.length > 0 &&
+    cache.accountId.length <= 256;
+
+  // Caches written before account binding existed cannot be attributed to a
+  // signed-in account, so they are discarded rather than shown.
+  if (!valid && cache !== undefined) staleKeys.push(CACHE_KEY);
+  if (staleKeys.length) {
+    try {
+      await chrome.storage.local.remove(staleKeys);
+    } catch {
+      // Ignore.
+    }
+  }
+
+  return valid ? cache : null;
+}
+
+function applyCache(cache) {
+  state.chats = cache.chats;
+  state.projects = Array.isArray(cache.projects) ? cache.projects : [];
+  state.accountId = cache.accountId;
+  state.syncedAt = cache.syncedAt || 0;
+  state.deep = !!cache.deep;
+
+  const ids = new Set(state.chats.map((chat) => chat.id));
+  for (const id of [...state.selected]) if (!ids.has(id)) state.selected.delete(id);
+
+  renderAll();
+  renderStatus();
+}
+
+async function purgeCache() {
+  try {
+    await chrome.storage.local.remove([CACHE_KEY, LEGACY_CACHE_KEY]);
+  } catch {
+    // Ignore.
+  }
+  state.accountId = '';
 }
 
 function saveCache() {
+  if (!state.accountId) return;
   try {
     chrome.storage.local
       .set({
         [CACHE_KEY]: {
-          version: 1,
+          version: 2,
+          accountId: state.accountId,
           syncedAt: state.syncedAt,
           deep: state.deep,
           projects: state.projects,
@@ -397,6 +444,32 @@ function send(message) {
   }
 }
 
+function requestIdentity() {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (accountId) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (state.identityWaiter === finish) state.identityWaiter = null;
+      resolve(typeof accountId === 'string' ? accountId : '');
+    };
+    const timer = setTimeout(() => finish(''), 6000);
+    state.identityWaiter = finish;
+    if (!send({ type: 'identity' })) finish('');
+  });
+}
+
+async function resolveIdentity() {
+  if (state.identityPending) return '';
+  state.identityPending = true;
+  try {
+    return await requestIdentity();
+  } finally {
+    state.identityPending = false;
+  }
+}
+
 function busyError() {
   toast('Another task is still running. Give it a second.', 'warn');
 }
@@ -405,6 +478,9 @@ function onMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
 
   switch (msg.type) {
+    case 'identity':
+      if (state.identityWaiter) state.identityWaiter(msg.accountId);
+      break;
     case 'progress': {
       state.syncing = true;
       state.progress = {
@@ -433,16 +509,34 @@ function onMessage(msg) {
       renderProgress();
       toast('Sync cancelled', 'warn');
       break;
-    case 'sync-error':
+    case 'sync-error': {
       state.syncing = false;
       state.busyRetry = false;
       state.cancelling = false;
       state.progress = null;
+
+      // A rejected session means the account is signed out or unverifiable.
+      // Drop any saved history rather than keep showing it.
+      const authFailure = msg.status === 401 || msg.status === 403;
+      if (authFailure && (state.chats.length || state.accountId)) {
+        purgeCache();
+        state.chats = [];
+        state.projects = [];
+        state.accountId = '';
+        state.syncedAt = 0;
+        state.deep = false;
+        state.selected.clear();
+        state.pendingIds.clear();
+        state.dragIds = [];
+        renderAll();
+      }
+
       setError(msg.message || 'Sync failed.');
       toast(msg.message || 'Sync failed.', 'error', 7000);
       renderStatus();
       renderProgress();
       break;
+    }
     case 'action-progress':
       state.actionProgress = {
         kind: msg.kind,
@@ -519,8 +613,33 @@ function labelForAction(kind) {
 /* Sync                                                                */
 /* ------------------------------------------------------------------ */
 
-function refresh() {
+async function refresh(verifiedAccountId) {
+  if (state.syncing || state.busy || state.identityPending) return;
+
+  // Never show one account's chats while another account (or a signed-out
+  // session) is active. When identity cannot be confirmed, the saved data is
+  // dropped rather than displayed.
+  let accountId = typeof verifiedAccountId === 'string' ? verifiedAccountId : '';
+  if (!accountId) {
+    accountId = await resolveIdentity();
+  }
   if (state.syncing || state.busy) return;
+
+  const changed = !!state.accountId && !!accountId && state.accountId !== accountId;
+  if (state.chats.length && (changed || !accountId)) {
+    await purgeCache();
+    state.chats = [];
+    state.projects = [];
+    state.syncedAt = 0;
+    state.deep = false;
+    state.selected.clear();
+    state.pendingIds.clear();
+    state.dragIds = [];
+    renderAll();
+    renderStatus();
+    renderEmpty();
+  }
+
   state.syncing = true;
   state.cancelling = false;
   state.error = '';
@@ -542,6 +661,19 @@ function applySync(data) {
     setError('ChatGPT returned no chats. Open chatgpt.com, sign in, then retry.');
     return;
   }
+
+  const accountId =
+    typeof data.accountId === 'string' && data.accountId.length > 0 && data.accountId.length <= 256
+      ? data.accountId
+      : '';
+
+  if (state.accountId && accountId && state.accountId !== accountId) {
+    state.selected.clear();
+    state.pendingIds.clear();
+    state.dragIds = [];
+  }
+
+  state.accountId = accountId;
   state.chats = data.chats;
   state.projects = Array.isArray(data.projects) ? data.projects : [];
   state.syncedAt = data.syncedAt || Date.now();
@@ -1107,7 +1239,7 @@ function startAction(kind, ids) {
   beginBusy(kind, '', ids.length);
   markPending(ids);
 
-  if (!send({ type: 'action', kind, ids })) {
+  if (!send({ type: 'action', kind, ids, accountId: state.accountId })) {
     state.busy = false;
     state.cancelling = false;
     state.actionProgress = null;
@@ -1220,6 +1352,7 @@ function startMove(ids, projectId, newProjectName) {
       ids: actual,
       projectId: destination,
       newProjectName: newProjectName || '',
+      accountId: state.accountId,
     })
   ) {
     state.busy = false;
@@ -1240,7 +1373,7 @@ function createProjectOnly(name) {
     return;
   }
   beginBusy('create', '', 1);
-  if (!send({ type: 'create-project', name: trimmed })) {
+  if (!send({ type: 'create-project', name: trimmed, accountId: state.accountId })) {
     state.busy = false;
     state.cancelling = false;
     state.actionProgress = null;
@@ -1741,12 +1874,13 @@ function bindEvents() {
     });
     if (!ok) return;
     try {
-      await chrome.storage.local.remove(CACHE_KEY);
+      await chrome.storage.local.remove([CACHE_KEY, LEGACY_CACHE_KEY]);
     } catch {
       // Ignore.
     }
     state.chats = [];
     state.projects = [];
+    state.accountId = '';
     state.syncedAt = 0;
     state.selected.clear();
     renderYearOptions();
@@ -1898,12 +2032,29 @@ async function init() {
     // Ignore.
   }
 
-  await loadCache();
+  const cached = await readCache();
   connect();
   renderSidebar();
   rebuildView();
   renderStatus();
   renderProgress();
+
+  if (!cached) {
+    refresh();
+    return;
+  }
+
+  // A saved cache is only shown when the current ChatGPT account matches the
+  // account that produced it. If identity cannot be confirmed, drop it.
+  els.statusLine.textContent = 'Checking saved chats…';
+  const accountId = await resolveIdentity();
+  if (accountId && accountId === cached.accountId) {
+    applyCache(cached);
+    refresh(accountId);
+    return;
+  }
+
+  await purgeCache();
   refresh();
 }
 

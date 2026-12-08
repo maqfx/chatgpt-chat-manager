@@ -20,7 +20,7 @@ ChatGPT's own sidebar is fine for the last twenty chats and painful for the rest
 - Everything in one list – Recents, every Project, archived chats, and Custom GPT chats.
 - Instant search and filters, not a conversation-by-conversation hunt.
 - Safe bulk actions with visible progress and a real confirmation step.
-- Local-only. No account, no server, no analytics.
+- Local-only. No developer account, no server, no analytics.
 
 ## Features
 
@@ -51,7 +51,8 @@ ChatGPT's own sidebar is fine for the last twenty chats and painful for the rest
 
 ### Built to stay local
 
-- Cached in `chrome.storage.local` for instant loads.
+- Chat metadata is cached in `chrome.storage.local` for instant loads.
+- The cache is tied to the signed-in ChatGPT account and is not shown to a different account.
 - Incremental rendering for very large histories.
 - Keyboard shortcuts, dark mode, and a proper full-page tab.
 - No build step, no dependencies, no remote code.
@@ -123,8 +124,10 @@ Requests are made from the extension's service worker. If ChatGPT/Cloudflare rej
 ## Privacy
 
 - Chats are fetched directly from `chatgpt.com` using your own logged-in session.
-- Everything is cached locally in `chrome.storage.local`.
-- The access token is kept in memory only and is never stored or sent anywhere except to `chatgpt.com`.
+- Chat metadata is cached locally in `chrome.storage.local`: chat IDs, titles, created and updated dates, archived state, and Project or Custom GPT names and IDs. Message bodies and attachments are not stored.
+- The cache is tied to the account that produced it and is shown only after the current ChatGPT account is confirmed. If the account cannot be confirmed, the saved cache is discarded rather than displayed.
+- UI preferences are stored locally in the extension.
+- The access token is held in memory only and is never written to disk or sent anywhere except to `chatgpt.com`.
 - No analytics, telemetry, remote server, or third-party code.
 
 See [PRIVACY.md](PRIVACY.md) for the full policy.

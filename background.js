@@ -1,6 +1,7 @@
 /* ChatGPT Chat Manager — background service worker
  * Talks to ChatGPT's internal backend using your existing browser session.
- * No data ever leaves the browser. No analytics, no remote servers.
+ * Chat metadata is cached locally; the access token stays in memory.
+ * No analytics, no remote servers, no third-party code.
  */
 'use strict';
 
@@ -9,6 +10,26 @@ const API = '/backend-api';
 const PAGE_LIMIT = 100;
 const PROJECT_PAGE_LIMIT = 50;
 const MANAGER_PORT = 'chat-manager';
+const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const MAX_IDS = 100000;
+const ACTION_KINDS = new Set(['delete', 'archive', 'unarchive', 'move']);
+const MESSAGE_ACTION_KINDS = new Set(['delete', 'archive', 'unarchive']);
+const API_ROUTES = [
+  { re: /^\/api\/auth\/session$/, methods: ['GET'] },
+  { re: /^\/backend-api\/conversations$/, methods: ['GET'] },
+  { re: /^\/backend-api\/gizmos\/snorlax\/sidebar$/, methods: ['GET'] },
+  { re: /^\/backend-api\/gizmos\/[A-Za-z0-9_-]{1,128}\/conversations$/, methods: ['GET'] },
+  { re: /^\/backend-api\/projects$/, methods: ['POST'] },
+  { re: /^\/backend-api\/conversation\/[A-Za-z0-9_-]{1,128}$/, methods: ['PATCH'] },
+];
+const ALLOWED_QUERY_KEYS = new Set([
+  'offset',
+  'limit',
+  'order',
+  'is_archived',
+  'conversations_per_gizmo',
+  'cursor',
+]);
 
 class ApiError extends Error {
   constructor(message, status = 0) {
@@ -18,7 +39,47 @@ class ApiError extends Error {
   }
 }
 
+function assertAllowedRequest(relPath, method) {
+  if (typeof relPath !== 'string' || !relPath.startsWith('/')) {
+    throw new ApiError('Blocked an invalid request.');
+  }
+
+  const queryIndex = relPath.indexOf('?');
+  const pathname = queryIndex === -1 ? relPath : relPath.slice(0, queryIndex);
+  const query = queryIndex === -1 ? '' : relPath.slice(queryIndex + 1);
+  const verb = String(method || 'GET').toUpperCase();
+  const route = API_ROUTES.find((entry) => entry.re.test(pathname));
+
+  if (!route) throw new ApiError('Blocked a request to an unexpected path.');
+  if (!route.methods.includes(verb)) throw new ApiError('Blocked an unexpected request method.');
+
+  if (query) {
+    for (const key of new URLSearchParams(query).keys()) {
+      if (!ALLOWED_QUERY_KEYS.has(key)) throw new ApiError('Blocked an unexpected request parameter.');
+    }
+  }
+}
+
+function validIds(value) {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= MAX_IDS &&
+    value.every((id) => typeof id === 'string' && SAFE_ID.test(id))
+  );
+}
+
+function validOptionalId(value) {
+  return value == null || value === '' || (typeof value === 'string' && SAFE_ID.test(value));
+}
+
+function validAccountKey(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256;
+}
+
 let tokenCache = '';
+let accountIdCache = '';
+let sessionLoaded = false;
 let bridgeTabId = null;
 let bridgeOwned = false;
 let forceBridge = false;
@@ -29,25 +90,84 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /* Session / token                                                     */
 /* ------------------------------------------------------------------ */
 
-async function getToken(force = false) {
-  if (tokenCache && !force) return tokenCache;
+async function sessionAccountId(data) {
+  const user = data && data.user;
+  const candidates = [user && user.id, data && data.account_id, data && data.accountId];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string') {
+      const value = candidate.trim();
+      if (value && value.length <= 256) return value;
+    }
+  }
+
+  // Fall back to a one-way hash of the account email so caching still works on
+  // accounts whose session does not expose an opaque user id.
+  const email = user && typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+  if (email && typeof crypto !== 'undefined' && crypto.subtle) {
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email));
+      const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      return `email:${hex}`;
+    } catch {
+      // Fall through.
+    }
+  }
+
+  return '';
+}
+
+async function readSessionDirect() {
   const res = await fetch(`${ORIGIN}/api/auth/session`, {
     credentials: 'include',
     headers: { accept: 'application/json' },
     cache: 'no-store',
   });
   if (!res.ok) throw new ApiError(`Could not read your ChatGPT session (HTTP ${res.status}).`, res.status);
-  let data = null;
   try {
-    data = await res.json();
+    return await res.json();
   } catch {
     throw new ApiError('ChatGPT returned an unexpected session response. Are you signed in?', res.status);
   }
-  if (!data || typeof data.accessToken !== 'string' || !data.accessToken) {
+}
+
+async function getSession(force = false) {
+  if (sessionLoaded && !force) {
+    return { token: tokenCache, accountId: accountIdCache };
+  }
+
+  let data = null;
+  let lastError = null;
+
+  try {
+    data = await readSessionDirect();
+  } catch (err) {
+    lastError = err;
+  }
+
+  if (!data) {
+    try {
+      const res = await bridgeFetch('/api/auth/session');
+      if (!res.ok) throw new ApiError(`Could not read your ChatGPT session (HTTP ${res.status}).`, res.status);
+      data = await res.json();
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (!data) {
+    if (lastError instanceof ApiError) throw lastError;
     throw new ApiError('No ChatGPT session found. Open chatgpt.com, sign in, then refresh.', 401);
   }
-  tokenCache = data.accessToken;
-  return tokenCache;
+
+  const token = typeof data.accessToken === 'string' ? data.accessToken : '';
+  if (!token) {
+    throw new ApiError('No ChatGPT session found. Open chatgpt.com, sign in, then refresh.', 401);
+  }
+
+  tokenCache = token;
+  accountIdCache = await sessionAccountId(data);
+  sessionLoaded = true;
+  return { token: tokenCache, accountId: accountIdCache };
 }
 
 /* ------------------------------------------------------------------ */
@@ -128,6 +248,7 @@ async function executeInTab(tabId, relPath, opts) {
 }
 
 async function bridgeFetch(relPath, { method = 'GET', body = null, headers = {} } = {}) {
+  assertAllowedRequest(relPath, method);
   const h = { accept: 'application/json', ...headers };
   if (body != null) h['content-type'] = 'application/json';
   const opts = { method, body, headers: h };
@@ -205,13 +326,14 @@ function rawFetch(relPath, { method, body, headers, token }) {
 }
 
 async function apiFetch(relPath, { method = 'GET', body = null, headers = {} } = {}) {
+  assertAllowedRequest(relPath, method);
   if (!forceBridge) {
     try {
-      const token = await getToken();
+      const { token } = await getSession();
       const res = await rawFetch(relPath, { method, body, headers, token });
 
       if (res.status === 401) {
-        const fresh = await getToken(true).catch(() => '');
+        const fresh = await getSession(true).then((session) => session.token).catch(() => '');
         const retry = await rawFetch(relPath, { method, body, headers, token: fresh });
         if (retry.ok || retry.status === 429) return retry;
         if (retry.status === 401 || retry.status === 403 || retry.status === 0) {
@@ -459,6 +581,8 @@ function cleanTitle(title) {
 async function fullSync({ deep, onProgress, isCancelled }) {
   forceBridge = false;
   tokenCache = '';
+  accountIdCache = '';
+  sessionLoaded = false;
   await closeOwnedBridge();
 
   const progress = (msg) => {
@@ -466,8 +590,9 @@ async function fullSync({ deep, onProgress, isCancelled }) {
   };
 
   progress({ phase: 'auth', label: 'Connecting to ChatGPT…', indeterminate: true });
-  // Warm the token, but don't hard-fail: the page-context fallback may still work.
-  await getToken().catch(() => {});
+  // Warm the session, but don't hard-fail: the page-context fallback may still work.
+  const startSession = await getSession().catch(() => null);
+  const startAccountId = startSession ? startSession.accountId : '';
 
   progress({ phase: 'projects', label: 'Loading projects…', indeterminate: true });
 
@@ -577,8 +702,18 @@ async function fullSync({ deep, onProgress, isCancelled }) {
   }
 
   const values = [...chats.values()].sort((a, b) => b.updated - a.updated);
+  const session = await getSession().catch(() => null);
+  const accountId = session ? session.accountId : '';
+
+  // If the signed-in account changed while pages were being fetched, the list
+  // may mix two accounts. Refuse to hand it to the manager.
+  if (startAccountId && accountId && startAccountId !== accountId) {
+    throw new ApiError('The signed-in account changed during sync. Sign in and retry.', 401);
+  }
+
   return {
     version: 1,
+    accountId,
     syncedAt: Date.now(),
     deep: !!deep,
     projects,
@@ -591,14 +726,15 @@ async function fullSync({ deep, onProgress, isCancelled }) {
 /* ------------------------------------------------------------------ */
 
 async function performAction(kind, ids, { onProgress, isCancelled, projectId = null }) {
-  const body =
-    kind === 'delete'
-      ? { is_visible: false }
-      : kind === 'archive'
-        ? { is_archived: true }
-        : kind === 'unarchive'
-          ? { is_archived: false }
-          : { gizmo_id: projectId || '' };
+  if (!ACTION_KINDS.has(kind)) throw new ApiError('Unsupported action.');
+  if (!validIds(ids)) throw new ApiError('Invalid chat selection.');
+  if (kind === 'move' && !validOptionalId(projectId)) throw new ApiError('Invalid destination project.');
+
+  let body;
+  if (kind === 'delete') body = { is_visible: false };
+  else if (kind === 'archive') body = { is_archived: true };
+  else if (kind === 'unarchive') body = { is_archived: false };
+  else body = { gizmo_id: projectId || '' };
   const payload = JSON.stringify(body);
   const succeeded = [];
   const failed = [];
@@ -699,23 +835,97 @@ chrome.runtime.onConnect.addListener((port) => {
       return;
     }
 
+    if (msg.type === 'identity') {
+      try {
+        const session = await getSession(true);
+        send({ type: 'identity', accountId: session.accountId || '' });
+      } catch {
+        send({ type: 'identity', accountId: '' });
+      }
+      return;
+    }
+
     if (msg.type === 'action' || msg.type === 'move' || msg.type === 'create-project') {
       const isMove = msg.type === 'move';
       const isCreate = msg.type === 'create-project';
-      if (!isCreate && (!Array.isArray(msg.ids) || !msg.ids.length)) return;
+
+      if (isCreate) {
+        if (typeof msg.name !== 'string' || !msg.name.trim() || msg.name.trim().length > 120) {
+          send({ type: 'project-create-error', message: 'Enter a project name (120 characters max).' });
+          return;
+        }
+      } else {
+        if (!validIds(msg.ids)) {
+          send({
+            type: 'action-error',
+            kind: isMove ? 'move' : msg.kind,
+            message: 'Invalid chat selection.',
+          });
+          return;
+        }
+        if (isMove) {
+          if (!validOptionalId(msg.projectId)) {
+            send({ type: 'action-error', kind: 'move', message: 'Invalid destination project.' });
+            return;
+          }
+          if (msg.newProjectName != null && typeof msg.newProjectName !== 'string') {
+            send({ type: 'action-error', kind: 'move', message: 'Invalid project name.' });
+            return;
+          }
+          if (typeof msg.newProjectName === 'string' && msg.newProjectName.trim().length > 120) {
+            send({
+              type: 'action-error',
+              kind: 'move',
+              message: 'Project name is too long (120 characters max).',
+            });
+            return;
+          }
+        } else if (!MESSAGE_ACTION_KINDS.has(msg.kind)) {
+          send({ type: 'action-error', message: 'Invalid action request.' });
+          return;
+        }
+      }
+
       if (syncJob || actionJob) {
         send({ type: 'busy' });
         return;
       }
+
       actionJob = { cancelled: false };
       const job = actionJob;
-      const kind = isCreate
-        ? 'create'
-        : isMove
-          ? 'move'
-          : msg.kind === 'archive' || msg.kind === 'unarchive'
-            ? msg.kind
-            : 'delete';
+      const kind = isCreate ? 'create' : isMove ? 'move' : msg.kind;
+
+      // Mutations are bound to the account whose chats the manager displayed.
+      // If the session now belongs to someone else (or cannot be verified),
+      // refuse before touching anything.
+      if (!validAccountKey(msg.accountId)) {
+        actionJob = null;
+        send({
+          type: isCreate ? 'project-create-error' : 'action-error',
+          kind,
+          message: 'Your ChatGPT account could not be verified. Refresh, then try again.',
+          status: 401,
+        });
+        return;
+      }
+
+      const session = await getSession(true).catch(() => null);
+      if (job.cancelled) {
+        actionJob = null;
+        await closeOwnedBridge();
+        return;
+      }
+      if (!session || !session.accountId || session.accountId !== msg.accountId) {
+        actionJob = null;
+        await closeOwnedBridge();
+        send({
+          type: isCreate ? 'project-create-error' : 'action-error',
+          kind,
+          message: 'The signed-in ChatGPT account changed. Refresh, then try again.',
+          status: 401,
+        });
+        return;
+      }
 
       try {
         let project = null;
@@ -760,6 +970,7 @@ chrome.runtime.onConnect.addListener((port) => {
         });
       } finally {
         actionJob = null;
+        await closeOwnedBridge();
       }
     }
   });
