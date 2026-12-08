@@ -1,4 +1,4 @@
-/* ChatGPT Chat Manager – background service worker
+/* ChatGPT Chat Manager — background service worker
  * Talks to ChatGPT's internal backend using your existing browser session.
  * No data ever leaves the browser. No analytics, no remote servers.
  */
@@ -136,7 +136,7 @@ async function bridgeFetch(relPath, { method = 'GET', body = null, headers = {} 
   try {
     result = await executeInTab(await ensureBridgeTab(), relPath, opts);
   } catch (err) {
-    // The tab may have been closed or reloaded – retry once with a fresh one.
+    // The tab may have been closed or reloaded — retry once with a fresh one.
     bridgeTabId = null;
     bridgeOwned = false;
     try {
@@ -394,7 +394,7 @@ async function crawlProjectPage(projectId, cursor) {
 }
 
 // Walks every project. If a project's newest chats already appear in the main
-// list, its chats are covered there and carry a gizmo_id – so we stop after
+// list, its chats are covered there and carry a gizmo_id — so we stop after
 // page one. Pinned/hidden projects are fetched in full.
 async function scanProjects(projects, rootIds, { onProgress, isCancelled }) {
   const collected = new Map();

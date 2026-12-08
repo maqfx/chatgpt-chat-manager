@@ -1,4 +1,4 @@
-/* ChatGPT Chat Manager – manager page */
+/* ChatGPT Chat Manager — manager page */
 'use strict';
 
 const PAGE = 150;
@@ -589,9 +589,9 @@ function renderStatus() {
 
 function updateDocumentTitle() {
   if (state.busy && state.actionProgress) {
-    document.title = `${actionLabel(state.actionProgress)} – Chat Manager`;
+    document.title = `${actionLabel(state.actionProgress)} — Chat Manager`;
   } else if (state.syncing && state.progress) {
-    document.title = `${state.progress.label} – Chat Manager`;
+    document.title = `${state.progress.label} — Chat Manager`;
   } else {
     document.title = 'ChatGPT Chat Manager';
   }
@@ -995,7 +995,7 @@ function renderEmpty() {
     els.empty.innerHTML = `
       <div class="empty-icon">${ICONS.empty}</div>
       <h2>No chats loaded yet</h2>
-      <p>Sign in at chatgpt.com, then hit refresh. This extension reads your chats with your own browser session – nothing is uploaded anywhere.</p>
+      <p>Sign in at chatgpt.com, then hit refresh. This extension reads your chats with your own browser session — nothing is uploaded anywhere.</p>
       <button class="btn" data-empty="refresh">Refresh chats</button>`;
     return;
   }
@@ -1171,7 +1171,7 @@ function finishAction(msg) {
   }
   if (failed.length) {
     const first = failed[0] && failed[0].error ? failed[0].error : 'Unknown error';
-    toast(`${failed.length.toLocaleString()} failed – ${first}`, 'error', 7000);
+    toast(`${failed.length.toLocaleString()} failed — ${first}`, 'error', 7000);
   }
   if (!n && !failed.length) toast(msg.cancelled ? 'Stopped' : 'Nothing to do', 'info', 2200);
 }
