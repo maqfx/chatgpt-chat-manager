@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to ChatGPT Chat Manager are documented here. This project uses [Semantic Versioning](https://semver.org/).
+
+## [1.1.0] - 2026-12-08
+
+### Added
+
+- Year filter with counts for the active sidebar filter.
+- Collapsible Year → Month date tree for “Recently updated” and “Recently created” sorts.
+- Collapse-all / expand-all toolbar toggle, with persisted group state.
+- Move chats into ChatGPT Projects from the row menu, bulk bar, or `m` shortcut.
+- Drag and drop chats onto a Project, **Unsorted**, or **New project** in the sidebar; multi-selected rows drag together.
+- Create a project directly from the move dialog.
+- Custom GPT conversion warning when moving a GPT chat into a Project.
+- Prominent task panel with live count, percentage, colored progress, and pending-row styling.
+- Progress in the browser tab title while an action runs in the background.
+- Cancel remaining chats during bulk archive, move, or delete operations.
+- Stable project colors based on a hash, with a broader palette.
+- Year filter and group state now follow the active filter and sort.
+
+### Changed
+
+- Bulk actions now report progress per chat and finish partial runs cleanly.
+- Settings footer and manifest version bumped to 1.1.0.
+- README rewritten for public distribution.
+
+### Fixed
+
+- Expand-all after collapse-all no longer leaves months collapsed.
+- Year counts now exclude archived chats outside the Archived view.
+- Dragging chats no longer leaves stale drop highlights.
+
+## [1.0.0] - 2026-12-07
+
+### Added
+
+- Initial release.
+- Full history sync from ChatGPT's internal endpoints, including archived chats and Projects.
+- Deep project scan for chats hidden from Recents.
+- Project and Custom GPT labels with stable colors.
+- Instant title search, filters, and sorting.
+- Multi-select with shift-click ranges and select-all.
+- Bulk archive, unarchive, and soft delete with confirmation.
+- Local cache, keyboard shortcuts, dark mode, and full-page manager tab.

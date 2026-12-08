@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChatGPT Chat Manager</title>
+  <link rel="stylesheet" href="manager.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/icon48.png" width="30" height="30" alt="">
+        <div class="brand-text">
+          <h1>Chat Manager</h1>
+          <p id="statusLine" class="status">Starting…</p>
+        </div>
+      </div>
+
+      <label class="search" for="searchInput">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <path d="m20 20-3.6-3.6"></path>
+        </svg>
+        <input id="searchInput" type="search" placeholder="Search chats…" autocomplete="off" spellcheck="false" aria-label="Search chats">
+        <kbd>/</kbd>
+      </label>
+
+      <div class="top-actions">
+        <button id="refreshBtn" class="icon-btn" title="Refresh (r)" aria-label="Refresh">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 11a8 8 0 1 0-.7 3.4"></path>
+            <path d="M20 4v7h-7"></path>
+          </svg>
+        </button>
+        <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Settings" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.66 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.54a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.1A1.7 1.7 0 0 0 15.1 4.7a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9.1c.2.62.77 1.05 1.43 1.06H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5.84Z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="progress" class="progress" hidden><div id="progressBar" class="progress-bar"></div></div>
+
+    <div class="layout">
+      <aside id="sidebar" class="sidebar" aria-label="Filters"></aside>
+
+      <main id="main" class="main">
+        <div class="main-top">
+          <div class="list-toolbar">
+            <label class="select-all">
+              <input type="checkbox" id="selectAll">
+              <span class="select-box"></span>
+              <span class="select-label">Select all</span>
+            </label>
+            <div id="resultCount" class="result-count">—</div>
+            <label class="year-wrap">
+              <span>Year</span>
+              <select id="yearSelect" aria-label="Filter by year">
+                <option value="">All years</option>
+              </select>
+            </label>
+            <label class="sort-wrap">
+              <span>Sort</span>
+              <select id="sortSelect" aria-label="Sort chats">
+                <option value="updated">Recently updated</option>
+                <option value="created">Recently created</option>
+                <option value="title">Title A–Z</option>
+              </select>
+            </label>
+            <button id="collapseToggle" type="button" class="tool-btn" title="Collapse all date groups" aria-label="Collapse all date groups" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m7 9 5 5 5-5"></path>
+                <path d="m7 4 5 5 5-5"></path>
+              </svg>
+            </button>
+          </div>
+          <div id="taskPanel" class="task-panel" role="status" aria-live="polite" hidden>
+            <span class="task-spinner" aria-hidden="true"></span>
+            <div class="task-content">
+              <div class="task-row">
+                <span id="taskLabel" class="task-label">Working…</span>
+                <span id="taskPercent" class="task-percent"></span>
+              </div>
+              <div class="task-track"><div id="taskBar" class="task-bar"></div></div>
+            </div>
+            <button id="taskCancel" type="button" class="btn sm ghost">Cancel</button>
+          </div>
+          <div id="banner" class="banner" hidden></div>
+        </div>
+
+        <div id="list" class="list"></div>
+        <div id="empty" class="empty" hidden></div>
+        <div id="sentinel" class="sentinel" aria-hidden="true"></div>
+      </main>
+    </div>
+  </div>
+
+  <div id="selectionBar" class="selection-bar" hidden>
+    <span id="selectionCount" class="selection-count">0 selected</span>
+    <div class="selection-actions">
+      <button class="btn sm" id="moveBtn" data-bulk="move">Move to project</button>
+      <button class="btn sm" id="archiveBtn" data-bulk="archive">Archive</button>
+      <button class="btn sm" id="unarchiveBtn" data-bulk="unarchive" hidden>Unarchive</button>
+      <button class="btn sm danger" data-bulk="delete">Delete</button>
+      <button class="btn sm ghost" data-bulk="clear">Clear</button>
+    </div>
+  </div>
+
+  <div id="settingsPop" class="settings-pop" hidden>
+    <h2>Settings</h2>
+    <label class="setting-row">
+      <span>
+        <strong>Deep project scan</strong>
+        <small>Also fetch chats hidden inside pinned projects. Slower on accounts with many projects.</small>
+      </span>
+      <input type="checkbox" id="deepScanToggle">
+    </label>
+    <div class="setting-row compact">
+      <span>
+        <strong>All data stays local</strong>
+        <small>Your chats are read with your own session and cached only in this browser.</small>
+      </span>
+    </div>
+    <div class="settings-actions">
+      <button id="resyncBtn" class="btn sm">Re-sync now</button>
+      <button id="clearCacheBtn" class="btn sm ghost">Clear cached data</button>
+    </div>
+    <p class="settings-version">ChatGPT Chat Manager v1.1.0 · unofficial</p>
+  </div>
+
+  <div id="moveBackdrop" class="modal-backdrop" hidden>
+    <div class="modal move-modal" role="dialog" aria-modal="true" aria-labelledby="moveTitle" aria-describedby="moveText">
+      <div id="moveIcon" class="modal-icon move-icon"></div>
+      <h2 id="moveTitle">Move chats</h2>
+      <p id="moveText"></p>
+      <div id="moveList" class="move-list" role="radiogroup" aria-label="Destination project"></div>
+      <label id="moveNewWrap" class="move-new" hidden>
+        <span>Project name</span>
+        <input id="moveNewName" type="text" maxlength="120" placeholder="e.g. Q1 research" autocomplete="off" spellcheck="false">
+      </label>
+      <p id="moveNote" class="move-note" hidden></p>
+      <div class="modal-actions">
+        <button id="moveCancel" class="btn ghost">Cancel</button>
+        <button id="moveConfirm" class="btn">Move</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modalBackdrop" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalText">
+      <div id="modalIcon" class="modal-icon"></div>
+      <h2 id="modalTitle">Delete chats?</h2>
+      <p id="modalText"></p>
+      <div id="modalDetails" class="modal-details"></div>
+      <div class="modal-actions">
+        <button id="modalCancel" class="btn ghost">Cancel</button>
+        <button id="modalConfirm" class="btn danger">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="manager.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# Release artifacts
+dist/
+*.zip
+*.crx
+*.pem
+
+# Local preview and test harness
+preview.html
+preview-mock.js
+preview-*.js
+test-*.js
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Dependencies (not used, but avoid accidents)
+node_modules/
+
+# Local environment and secrets
+.env
+.env.*
+*.log
