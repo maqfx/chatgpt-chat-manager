@@ -144,7 +144,7 @@ See [PRIVACY.md](PRIVACY.md) for the full policy.
 No build step and no dependencies.
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/maqfx/chatgpt-chat-manager.git
 cd chatgpt-chat-manager
 ```
 
