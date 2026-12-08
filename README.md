@@ -1,6 +1,6 @@
 # ChatGPT Chat Manager
 
-**One fast window for your entire ChatGPT history.** Browse, search, filter, organize into Projects, and bulk-archive or delete chats — without scrolling the sidebar.
+**One fast window for your entire ChatGPT history.** Browse, search, filter, organize into Projects, and bulk-archive or delete chats – without scrolling the sidebar.
 
 ![ChatGPT Chat Manager dashboard](screenshots/dashboard.png)
 
@@ -17,7 +17,7 @@
 
 ChatGPT's own sidebar is fine for the last twenty chats and painful for the rest. This extension loads your full history into a dedicated tab, shows which Project or Custom GPT each chat belongs to, and gives you the tools to actually clean it up.
 
-- Everything in one list — Recents, every Project, archived chats, and Custom GPT chats.
+- Everything in one list – Recents, every Project, archived chats, and Custom GPT chats.
 - Instant search and filters, not a conversation-by-conversation hunt.
 - Safe bulk actions with visible progress and a real confirmation step.
 - Local-only. No account, no server, no analytics.
@@ -26,12 +26,12 @@ ChatGPT's own sidebar is fine for the last twenty chats and painful for the rest
 
 ### Find anything
 
-- **Full history sync** — paginated from ChatGPT, not just what the sidebar renders.
-- **Instant search** — matches chat titles and project names as you type.
-- **Year filter** — jump to a year from the toolbar, with counts for the active filter.
-- **Year → month tree** — collapsible date groups for “Recently updated” and “Recently created”, plus a collapse-all toggle.
-- **Filters** — All, Unsorted, Archived, per-project, and Custom GPTs.
-- **Deep project scan** — also finds chats ChatGPT hides from Recents because their Project is pinned.
+- **Full history sync** – paginated from ChatGPT, not just what the sidebar renders.
+- **Instant search** – matches chat titles and project names as you type.
+- **Year filter** – jump to a year from the toolbar, with counts for the active filter.
+- **Year → month tree** – collapsible date groups for “Recently updated” and “Recently created”, plus a collapse-all toggle.
+- **Filters** – All, Unsorted, Archived, per-project, and Custom GPTs.
+- **Deep project scan** – also finds chats ChatGPT hides from Recents because their Project is pinned.
 
 ### Organize into Projects
 
@@ -42,12 +42,12 @@ ChatGPT's own sidebar is fine for the last twenty chats and painful for the rest
 
 ### Clean up safely
 
-- **Multi-select** — click, shift-click for ranges, or select all.
+- **Multi-select** – click, shift-click for ranges, or select all.
 - **Archive / unarchive** individual chats or a selection.
 - **Bulk delete** with a confirmation dialog that lists what will be removed.
-- **Live task panel** — count, percentage, colored progress, dimmed rows, and a tab-title indicator when the window is in the background.
+- **Live task panel** – count, percentage, colored progress, dimmed rows, and a tab-title indicator when the window is in the background.
 - **Cancel** the remaining work in the middle of a bulk action.
-- **Undo is not offered for deletes** — ChatGPT receives the same soft delete its own UI performs.
+- **Undo is not offered for deletes** – ChatGPT receives the same soft delete its own UI performs.
 
 ### Built to stay local
 
@@ -109,12 +109,12 @@ The store listing is being finalized. Until it is public, use the source install
 
 The extension uses ChatGPT's own internal web endpoints with your existing session:
 
-- `GET /api/auth/session` — reads the session access token
-- `GET /backend-api/conversations` — paginated chat list (active and archived)
-- `GET /backend-api/gizmos/snorlax/sidebar` — your Projects
-- `GET /backend-api/gizmos/{id}/conversations` — chats inside a Project (deep scan)
-- `POST /backend-api/projects` — `{ name, instructions: "" }` creates a Project
-- `PATCH /backend-api/conversation/{id}` — `{ is_visible: false }` to delete, `{ is_archived: true|false }` to archive/unarchive, `{ gizmo_id }` to move into or out of a Project
+- `GET /api/auth/session` – reads the session access token
+- `GET /backend-api/conversations` – paginated chat list (active and archived)
+- `GET /backend-api/gizmos/snorlax/sidebar` – your Projects
+- `GET /backend-api/gizmos/{id}/conversations` – chats inside a Project (deep scan)
+- `POST /backend-api/projects` – `{ name, instructions: "" }` creates a Project
+- `PATCH /backend-api/conversation/{id}` – `{ is_visible: false }` to delete, `{ is_archived: true|false }` to archive/unarchive, `{ gizmo_id }` to move into or out of a Project
 
 Requests are made from the extension's service worker. If ChatGPT/Cloudflare rejects them, the extension retries once from the context of a real `chatgpt.com` tab.
 
