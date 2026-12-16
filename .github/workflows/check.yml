@@ -16,5 +16,7 @@ jobs:
         run: node --check background.js
       - name: Check manager.js
         run: node --check manager.js
+      - name: Check print.js
+        run: node --check print.js
       - name: Check manifest.json
         run: node -e "JSON.parse(require('fs').readFileSync('manifest.json','utf8'))"

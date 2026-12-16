@@ -1,5 +1,5 @@
-// Zero-dependency icon generator: renders a green rounded square with a white
-// speech bubble and three dots, then writes PNGs at the sizes Chrome needs.
+// Zero-dependency icon generator: renders a deep evergreen rounded square with
+// a lime chat bubble and two message lines, then writes the PNG sizes Chrome needs.
 // Run: node generate-icons.js
 'use strict';
 
@@ -61,37 +61,38 @@ function inTriangle(u, v, ax, ay, bx, by, cx, cy) {
   return !(neg && pos);
 }
 
-function inCircle(u, v, cx, cy, r) {
-  return (u - cx) * (u - cx) + (v - cy) * (v - cy) <= r * r;
-}
-
 function sample(u, v) {
   // Returns premultiplied [r, g, b, a] in 0..1
-  const bg = inRoundRect(u, v, 0.02, 0.02, 0.98, 0.98, 0.23);
+  const bg = inRoundRect(u, v, 0, 0, 1, 1, 0.225);
   if (!bg) return [0, 0, 0, 0];
 
-  // Background vertical gradient (#1fc08f -> #0a7a5c)
-  const t = Math.min(1, Math.max(0, (v - 0.02) / 0.96));
-  let r = 0.12 + (0.055 - 0.12) * t;
-  let g = 0.75 + (0.48 - 0.75) * t;
-  let b = 0.56 + (0.36 - 0.56) * t;
+  // Deep evergreen backdrop with a soft top-left lift.
+  let r = 0.098 + (0.043 - 0.098) * v;
+  let g = 0.155 + (0.068 - 0.155) * v;
+  let b = 0.128 + (0.056 - 0.128) * v;
+  const glow = Math.max(0, 1 - Math.hypot(u - 0.1, v - 0.04) / 0.72) * 0.055;
+  r += glow;
+  g += glow * 1.15;
+  b += glow * 0.9;
 
-  // White speech bubble with a little tail.
   const bubble =
-    inRoundRect(u, v, 0.18, 0.22, 0.82, 0.64, 0.13) ||
-    inTriangle(u, v, 0.32, 0.60, 0.27, 0.80, 0.48, 0.62);
-  if (bubble) {
-    r = 1;
-    g = 1;
-    b = 1;
-  }
+    inRoundRect(u, v, 0.16, 0.19, 0.84, 0.68, 0.155) ||
+    inTriangle(u, v, 0.31, 0.61, 0.275, 0.835, 0.51, 0.645);
 
-  // Three brand-green dots inside the bubble.
-  const dotColor = [0.04, 0.48, 0.36];
-  for (const cx of [0.345, 0.5, 0.655]) {
-    if (inCircle(u, v, cx, 0.43, 0.048)) {
-      [r, g, b] = dotColor;
-      break;
+  if (bubble) {
+    // Lime speech bubble.
+    const t = Math.min(1, Math.max(0, (v - 0.19) / 0.65));
+    r = 0.82 + (0.565 - 0.82) * t;
+    g = 0.965 + (0.875 - 0.965) * t;
+    b = 0.47 + (0.335 - 0.47) * t;
+
+    // Two crisp message lines inside the bubble.
+    const lineOne = inRoundRect(u, v, 0.285, 0.295, 0.715, 0.375, 0.04);
+    const lineTwo = inRoundRect(u, v, 0.285, 0.44, 0.585, 0.52, 0.04);
+    if (lineOne || lineTwo) {
+      r = 0.055;
+      g = 0.098;
+      b = 0.082;
     }
   }
 

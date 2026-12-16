@@ -20,7 +20,7 @@ const API_ROUTES = [
   { re: /^\/backend-api\/gizmos\/snorlax\/sidebar$/, methods: ['GET'] },
   { re: /^\/backend-api\/gizmos\/[A-Za-z0-9_-]{1,128}\/conversations$/, methods: ['GET'] },
   { re: /^\/backend-api\/projects$/, methods: ['POST'] },
-  { re: /^\/backend-api\/conversation\/[A-Za-z0-9_-]{1,128}$/, methods: ['PATCH'] },
+  { re: /^\/backend-api\/conversation\/[A-Za-z0-9_-]{1,128}$/, methods: ['GET', 'PATCH'] },
 ];
 const ALLOWED_QUERY_KEYS = new Set([
   'offset',
@@ -774,6 +774,106 @@ async function performAction(kind, ids, { onProgress, isCancelled, projectId = n
 }
 
 /* ------------------------------------------------------------------ */
+/* Conversation export                                                 */
+/* ------------------------------------------------------------------ */
+
+function conversationPartText(part) {
+  if (typeof part === 'string') return part;
+  if (!part || typeof part !== 'object') return '';
+  if (typeof part.text === 'string') return part.text;
+  if (typeof part.name === 'string' && part.name.trim()) return `[Attachment: ${part.name.trim()}]`;
+  if (part.content_type === 'image_asset_pointer' || part.asset_pointer) return '[Image attachment]';
+  if (part.content_type === 'audio_asset_pointer' || part.audio_asset_pointer) return '[Audio attachment]';
+  return '';
+}
+
+function conversationText(content) {
+  if (!content || typeof content !== 'object') return '';
+  if (Array.isArray(content.parts)) {
+    return content.parts
+      .map(conversationPartText)
+      .filter((part) => part && part.trim())
+      .join('\n')
+      .trim();
+  }
+  if (typeof content.text === 'string') return content.text.trim();
+  return '';
+}
+
+function normalizeConversation(id, data) {
+  const source = data && typeof data === 'object' ? data : {};
+  const mapping = source.mapping && typeof source.mapping === 'object' ? source.mapping : null;
+  if (!mapping) throw new ApiError('ChatGPT returned an unexpected conversation response.');
+
+  let nodeId = '';
+  if (typeof source.current_node === 'string' && mapping[source.current_node]) {
+    nodeId = source.current_node;
+  } else {
+    let newest = null;
+    for (const [key, node] of Object.entries(mapping)) {
+      if (!node || !node.message) continue;
+      const children = Array.isArray(node.children) ? node.children : [];
+      if (children.length) continue;
+      const stamp = toMs(node.message.create_time);
+      if (!newest || stamp > newest.stamp) newest = { key, stamp };
+    }
+    nodeId = newest ? newest.key : '';
+  }
+
+  const chain = [];
+  const seen = new Set();
+  while (typeof nodeId === 'string' && nodeId && mapping[nodeId] && !seen.has(nodeId) && chain.length < 10000) {
+    seen.add(nodeId);
+    const node = mapping[nodeId];
+    chain.push(node);
+    nodeId = typeof node.parent === 'string' ? node.parent : '';
+  }
+  chain.reverse();
+
+  const messages = [];
+  for (const node of chain) {
+    const message = node && node.message;
+    if (!message || typeof message !== 'object') continue;
+    const role = message.author && message.author.role;
+    if (role !== 'user' && role !== 'assistant') continue;
+    const metadata = message.metadata || {};
+    if (metadata.is_visually_hidden_from_conversation === true) continue;
+
+    const content = message.content && typeof message.content === 'object' ? message.content : {};
+    const contentType = typeof content.content_type === 'string' ? content.content_type : 'text';
+    if (contentType !== 'text' && contentType !== 'multimodal_text' && contentType !== 'code') continue;
+
+    let text = '';
+    if (contentType === 'code' && typeof content.text === 'string') text = content.text.trim();
+    else text = conversationText(content);
+    if (!text) continue;
+
+    let language = '';
+    if (contentType === 'code') {
+      const recipient = typeof message.recipient === 'string' ? message.recipient.toLowerCase() : '';
+      if (/^[a-z0-9+#-]{1,24}$/.test(recipient)) language = recipient === 'shell' ? 'bash' : recipient;
+    }
+
+    messages.push({
+      role,
+      contentType,
+      language,
+      text,
+      createdAt: toMs(message.create_time),
+    });
+  }
+
+  if (!messages.length) throw new ApiError('This chat has no exportable messages.');
+
+  return {
+    id,
+    title: cleanTitle(source.title),
+    updatedAt: toMs(source.update_time),
+    messages,
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Messaging                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -790,10 +890,12 @@ chrome.runtime.onConnect.addListener((port) => {
 
   let syncJob = null;
   let actionJob = null;
+  let exportJob = null;
 
   port.onDisconnect.addListener(() => {
     if (syncJob) syncJob.cancelled = true;
     if (actionJob) actionJob.cancelled = true;
+    if (exportJob) exportJob.cancelled = true;
     closeOwnedBridge();
   });
 
@@ -803,11 +905,12 @@ chrome.runtime.onConnect.addListener((port) => {
     if (msg.type === 'cancel') {
       if (syncJob) syncJob.cancelled = true;
       if (actionJob) actionJob.cancelled = true;
+      if (exportJob) exportJob.cancelled = true;
       return;
     }
 
     if (msg.type === 'sync') {
-      if (syncJob || actionJob) {
+      if (syncJob || actionJob || exportJob) {
         send({ type: 'busy' });
         return;
       }
@@ -841,6 +944,55 @@ chrome.runtime.onConnect.addListener((port) => {
         send({ type: 'identity', accountId: session.accountId || '' });
       } catch {
         send({ type: 'identity', accountId: '' });
+      }
+      return;
+    }
+
+    if (msg.type === 'export-chat') {
+      const id = typeof msg.id === 'string' && SAFE_ID.test(msg.id) ? msg.id : '';
+      if (!id) {
+        send({ type: 'export-chat-error', id: '', message: 'Invalid chat selection.' });
+        return;
+      }
+      if (syncJob || actionJob || exportJob) {
+        send({
+          type: 'export-chat-error',
+          id,
+          message: 'Another task is still running. Try again when it finishes.',
+        });
+        return;
+      }
+
+      exportJob = { cancelled: false };
+      const job = exportJob;
+
+      try {
+        if (!validAccountKey(msg.accountId)) {
+          throw new ApiError('Your ChatGPT account could not be verified. Refresh, then try again.', 401);
+        }
+        const session = await getSession(true).catch(() => null);
+        if (!session || !session.accountId || session.accountId !== msg.accountId) {
+          throw new ApiError('The signed-in ChatGPT account changed. Refresh, then try again.', 401);
+        }
+        if (job.cancelled) return;
+
+        const res = await apiFetch(`${API}/conversation/${encodeURIComponent(id)}`, { method: 'GET' });
+        if (!res.ok) throw httpError(res, 'this chat');
+        const data = await jsonOf(res);
+        const conversation = normalizeConversation(id, data);
+        if (!job.cancelled) send({ type: 'export-chat-done', id, conversation });
+      } catch (err) {
+        if (!job.cancelled) {
+          send({
+            type: 'export-chat-error',
+            id,
+            message: (err && err.message) || 'Could not export this chat.',
+            status: (err && err.status) || 0,
+          });
+        }
+      } finally {
+        exportJob = null;
+        await closeOwnedBridge();
       }
       return;
     }
@@ -886,7 +1038,7 @@ chrome.runtime.onConnect.addListener((port) => {
         }
       }
 
-      if (syncJob || actionJob) {
+      if (syncJob || actionJob || exportJob) {
         send({ type: 'busy' });
         return;
       }

@@ -2,6 +2,21 @@
 
 All notable changes to ChatGPT Chat Manager are documented here. This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-16
+
+### Added
+
+- Per-chat export dialog with **Download Markdown** and **Print / Save as PDF**.
+- A clean print view with a built-in Markdown renderer for headings, lists, tables, code blocks, quotes, and links.
+- Export fetches messages on demand, verifies the signed-in account first, and never adds message bodies to the local cache.
+- New app icon: a deep evergreen mark with a lime chat bubble.
+
+### Changed
+
+- Modernised the dashboard UI: warmer palette, tighter typography, refined sidebar, rows, pills, selection bar, settings switch, dialogs, and responsive layout.
+- Updated README and privacy policy to describe on-demand message access for exports.
+- No new permissions or runtime dependencies.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

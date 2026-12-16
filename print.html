@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat export</title>
+  <link rel="stylesheet" href="print.css">
+</head>
+<body>
+  <div id="toolbar" class="toolbar" hidden>
+    <div class="toolbar-inner">
+      <span class="toolbar-label">Print view</span>
+      <div class="toolbar-actions">
+        <button id="printBtn" class="btn primary" type="button">Print / Save as PDF</button>
+        <button id="closeBtn" class="btn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+  <main id="doc" class="doc">
+    <div class="loading">Preparing print view…</div>
+  </main>
+  <script src="print.js"></script>
+</body>
+</html>

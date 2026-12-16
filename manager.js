@@ -59,6 +59,14 @@ const els = {
   moveNote: $('#moveNote'),
   moveCancel: $('#moveCancel'),
   moveConfirm: $('#moveConfirm'),
+  exportBackdrop: $('#exportBackdrop'),
+  exportIcon: $('#exportIcon'),
+  exportTitle: $('#exportTitle'),
+  exportText: $('#exportText'),
+  exportChatTitle: $('#exportChatTitle'),
+  exportMarkdown: $('#exportMarkdown'),
+  exportPdf: $('#exportPdf'),
+  exportCancel: $('#exportCancel'),
   toasts: $('#toasts'),
 };
 
@@ -88,6 +96,9 @@ const state = {
   identityPending: false,
   syncing: false,
   busy: false,
+  exporting: false,
+  pendingExport: null,
+  exportId: '',
   busyRetry: false,
   cancelling: false,
   progress: null,
@@ -109,6 +120,7 @@ const ICONS = {
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 7.7 7 9 4-1.3 7-4.5 7-9V6Z"/><path d="m9 12 2 2 4-4"/></svg>',
   plus: '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>',
   move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 13h6"/><path d="m13 11 2 2-2 2"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m8 11 4 4 4-4"/><path d="M5 20h14"/></svg>',
   chevron: '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
 };
 
@@ -400,6 +412,21 @@ function saveCache() {
   }
 }
 
+function clearLocalChats() {
+  purgeCache();
+  state.accountId = '';
+  state.chats = [];
+  state.projects = [];
+  state.syncedAt = 0;
+  state.deep = false;
+  state.selected.clear();
+  state.pendingIds.clear();
+  state.dragIds = [];
+  renderAll();
+  renderStatus();
+  renderEmpty();
+}
+
 /* ------------------------------------------------------------------ */
 /* Background connection                                               */
 /* ------------------------------------------------------------------ */
@@ -419,10 +446,13 @@ function connect() {
     state.port = null;
     state.connected = false;
     if (state.unloaded) return;
-    if (state.syncing || state.busy) {
+    if (state.syncing || state.busy || state.exporting) {
       state.syncing = false;
       state.busy = false;
+      state.exporting = false;
+      state.pendingExport = null;
       setError('The background worker stopped unexpectedly. Retrying…');
+      renderStatus();
     }
     setTimeout(connect, 700);
   });
@@ -519,22 +549,37 @@ function onMessage(msg) {
       // Drop any saved history rather than keep showing it.
       const authFailure = msg.status === 401 || msg.status === 403;
       if (authFailure && (state.chats.length || state.accountId)) {
-        purgeCache();
-        state.chats = [];
-        state.projects = [];
-        state.accountId = '';
-        state.syncedAt = 0;
-        state.deep = false;
-        state.selected.clear();
-        state.pendingIds.clear();
-        state.dragIds = [];
-        renderAll();
+        clearLocalChats();
       }
 
       setError(msg.message || 'Sync failed.');
       toast(msg.message || 'Sync failed.', 'error', 7000);
       renderStatus();
       renderProgress();
+      break;
+    }
+    case 'export-chat-done': {
+      const pending = state.pendingExport;
+      state.exporting = false;
+      state.pendingExport = null;
+      renderStatus();
+      if (!pending || pending.id !== msg.id) break;
+      finishExport(pending, msg.conversation);
+      break;
+    }
+    case 'export-chat-error': {
+      const pending = state.pendingExport;
+      state.exporting = false;
+      state.pendingExport = null;
+      renderStatus();
+      if (pending && msg.id && pending.id !== msg.id) break;
+      const message = msg.message || 'Could not export this chat.';
+      const authFailure = msg.status === 401 || msg.status === 403;
+      if (authFailure && (state.chats.length || state.accountId)) {
+        clearLocalChats();
+        setError(message);
+      }
+      toast(message, 'error', 7000);
       break;
     }
     case 'action-progress':
@@ -614,7 +659,7 @@ function labelForAction(kind) {
 /* ------------------------------------------------------------------ */
 
 async function refresh(verifiedAccountId) {
-  if (state.syncing || state.busy || state.identityPending) return;
+  if (state.syncing || state.busy || state.identityPending || state.exporting || state.pendingExport) return;
 
   // Never show one account's chats while another account (or a signed-out
   // session) is active. When identity cannot be confirmed, the saved data is
@@ -623,7 +668,7 @@ async function refresh(verifiedAccountId) {
   if (!accountId) {
     accountId = await resolveIdentity();
   }
-  if (state.syncing || state.busy) return;
+  if (state.syncing || state.busy || state.exporting || state.pendingExport) return;
 
   const changed = !!state.accountId && !!accountId && state.accountId !== accountId;
   if (state.chats.length && (changed || !accountId)) {
@@ -705,6 +750,8 @@ function renderStatus() {
     els.statusLine.textContent = state.progress ? state.progress.label : 'Syncing…';
   } else if (state.busy) {
     els.statusLine.textContent = state.actionProgress ? actionLabel(state.actionProgress) : 'Working…';
+  } else if (state.exporting) {
+    els.statusLine.textContent = 'Preparing export…';
   } else if (state.syncedAt) {
     const parts = [`${state.chats.length.toLocaleString()} chats`, `synced ${timeAgo(state.syncedAt)}`];
     if (state.deep) parts.push('deep scan');
@@ -715,7 +762,7 @@ function renderStatus() {
     els.statusLine.textContent = 'Not synced yet';
   }
   els.refreshBtn.classList.toggle('spinning', state.syncing);
-  els.refreshBtn.disabled = state.syncing || state.busy;
+  els.refreshBtn.disabled = state.syncing || state.busy || state.exporting;
   updateDocumentTitle();
 }
 
@@ -990,6 +1037,7 @@ function rowEl(chat) {
       <div class="row-meta">${pill}<span title="${esc(fullDate(stamp))}">${esc(timeAgo(stamp))}</span></div>
     </div>
     <div class="row-actions">
+      <button type="button" data-act="export" title="Export chat" aria-label="Export chat">${ICONS.download}</button>
       <button type="button" data-act="move" title="Move to project" aria-label="Move chat to project">${ICONS.move}</button>
       <button type="button" data-act="open" title="Open in ChatGPT" aria-label="Open chat">${ICONS.open}</button>
       <button type="button" data-act="delete" class="danger" title="Delete chat" aria-label="Delete chat">${ICONS.trash}</button>
@@ -1127,7 +1175,7 @@ function renderEmpty() {
     els.empty.innerHTML = `
       <div class="empty-icon">${ICONS.empty}</div>
       <h2>No chats loaded yet</h2>
-      <p>Sign in at chatgpt.com, then hit refresh. This extension reads your chats with your own browser session — nothing is uploaded anywhere.</p>
+      <p>Sign in at chatgpt.com, then hit refresh. Chats are read with your own browser session and stay in this browser.</p>
       <button class="btn" data-empty="refresh">Refresh chats</button>`;
     return;
   }
@@ -1232,7 +1280,7 @@ function clearPending() {
 
 function startAction(kind, ids) {
   if (!ids.length) return;
-  if (state.syncing || state.busy) {
+  if (state.syncing || state.busy || state.exporting || state.pendingExport) {
     busyError();
     return;
   }
@@ -1327,7 +1375,7 @@ function beginBusy(kind, label, total = 1) {
 
 function startMove(ids, projectId, newProjectName) {
   if (!ids.length) return;
-  if (state.syncing || state.busy) {
+  if (state.syncing || state.busy || state.exporting || state.pendingExport) {
     busyError();
     return;
   }
@@ -1368,7 +1416,7 @@ function startMove(ids, projectId, newProjectName) {
 function createProjectOnly(name) {
   const trimmed = String(name || '').trim();
   if (!trimmed) return;
-  if (state.syncing || state.busy) {
+  if (state.syncing || state.busy || state.exporting || state.pendingExport) {
     busyError();
     return;
   }
@@ -1398,7 +1446,7 @@ function moveOption(value, name, hint, projectId, checked) {
 }
 
 function openMoveDialog(ids, { newOnly = false } = {}) {
-  if (state.syncing || state.busy) {
+  if (state.syncing || state.busy || state.exporting || state.pendingExport) {
     busyError();
     return;
   }
@@ -1516,6 +1564,176 @@ function submitMoveDialog() {
   else startMove(ids, destination, '');
 }
 
+/* ------------------------------------------------------------------ */
+/* Export                                                              */
+/* ------------------------------------------------------------------ */
+
+function sanitizeFilename(title, fallback) {
+  let base = String(title || '')
+    .normalize('NFKC')
+    .replace(/[<>:"\/\\|?*\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  if (base.length > 80) base = base.slice(0, 80).trim();
+  if (!base) base = `chat-${fallback || 'export'}`;
+  return base;
+}
+
+function codeFence(text) {
+  let longest = 0;
+  for (const match of String(text).matchAll(/`+/g)) {
+    longest = Math.max(longest, match[0].length);
+  }
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+function markdownForConversation(conversation, chat) {
+  const title = conversation.title || chatTitle(chat.id);
+  const lines = [`# ${title}`, ''];
+  const meta = [
+    `- Source: https://chatgpt.com/c/${conversation.id}`,
+    `- Exported: ${new Date().toISOString().slice(0, 10)}`,
+  ];
+  if (chat.projectId) {
+    const project = projectOf(chat);
+    if (project && project.name) meta.push(`- Project: ${project.name}`);
+  }
+  lines.push(...meta, '', '---', '');
+
+  for (const message of conversation.messages) {
+    const speaker = message.role === 'user' ? 'You' : 'ChatGPT';
+    lines.push(`## ${speaker}`, '');
+    if (message.contentType === 'code') {
+      const fence = codeFence(message.text);
+      lines.push(`${fence}${message.language || ''}`, String(message.text).trim(), fence, '');
+    } else {
+      lines.push(String(message.text).trim(), '');
+    }
+  }
+  return lines.join('\n');
+}
+
+function downloadMarkdown(conversation, chat) {
+  const markdown = markdownForConversation(conversation, chat);
+  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const filename = `${sanitizeFilename(conversation.title || chat.title, conversation.id)}.md`;
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast(`Downloaded ${filename}`, 'success', 4200);
+}
+
+function openPrintView(conversation, chat) {
+  if (typeof BroadcastChannel !== 'function') {
+    toast('The print view is not available in this browser.', 'error', 6000);
+    return;
+  }
+
+  const token =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const channel = new BroadcastChannel(`chat-manager-print-${token}`);
+  let sent = false;
+  const closeTimer = setTimeout(() => channel.close(), 120000);
+  channel.onmessage = (event) => {
+    const data = event.data;
+    if (!data || data.type !== 'ready' || sent) return;
+    sent = true;
+    const project = chat.projectId ? projectOf(chat) : null;
+    channel.postMessage({
+      type: 'data',
+      payload: {
+        id: conversation.id,
+        title: conversation.title || chat.title,
+        projectName: project ? project.name : '',
+        exportedAt: new Date().toISOString(),
+        sourceUrl: `https://chatgpt.com/c/${conversation.id}`,
+        messages: conversation.messages,
+      },
+    });
+  };
+
+  chrome.tabs
+    .create({ url: chrome.runtime.getURL(`print.html#${encodeURIComponent(token)}`) })
+    .then(() => {
+      toast('Print view opened. Choose “Save as PDF” in the print dialog.', 'info', 5200);
+    })
+    .catch(() => {
+      clearTimeout(closeTimer);
+      channel.close();
+      toast('Could not open the print view.', 'error', 6000);
+    });
+}
+
+function finishExport(pending, conversation) {
+  if (!conversation || !Array.isArray(conversation.messages)) {
+    toast('ChatGPT returned an unexpected export response.', 'error', 7000);
+    return;
+  }
+  const chat = chatById(pending.id);
+  if (!chat) {
+    toast('That chat is no longer in the current list. Refresh and try again.', 'error', 6000);
+    return;
+  }
+  if (pending.mode === 'markdown') downloadMarkdown(conversation, chat);
+  else openPrintView(conversation, chat);
+}
+
+function openExportDialog(id) {
+  if (state.syncing || state.busy || state.exporting || state.pendingExport || state.identityPending) {
+    busyError();
+    return;
+  }
+  const chat = chatById(id);
+  if (!chat) return;
+  state.exportId = id;
+  els.exportIcon.innerHTML = ICONS.download;
+  els.exportChatTitle.textContent = chat.title;
+  els.exportChatTitle.title = chat.title;
+  els.exportBackdrop.hidden = false;
+  requestAnimationFrame(() => els.exportBackdrop.classList.add('open'));
+  setTimeout(() => els.exportMarkdown.focus(), 45);
+}
+
+function closeExportDialog() {
+  if (els.exportBackdrop.hidden) return;
+  els.exportBackdrop.classList.remove('open');
+  state.exportId = '';
+  setTimeout(() => {
+    els.exportBackdrop.hidden = true;
+  }, 150);
+}
+
+function startExport(mode) {
+  const id = state.exportId;
+  closeExportDialog();
+  if (!id) return;
+  if (state.syncing || state.busy || state.exporting || state.pendingExport) {
+    busyError();
+    return;
+  }
+  if (!state.accountId) {
+    toast('Your ChatGPT account could not be verified. Refresh, then try again.', 'error', 6000);
+    return;
+  }
+  state.pendingExport = { id, mode };
+  state.exporting = true;
+  renderStatus();
+  if (!send({ type: 'export-chat', id, accountId: state.accountId })) {
+    state.pendingExport = null;
+    state.exporting = false;
+    renderStatus();
+    toast('Could not reach the background worker. Reload the extension and retry.', 'error', 7000);
+  }
+}
+
 function startRowDrag(event) {
   const row = event.target.closest('.row');
   if (!row) return;
@@ -1556,7 +1774,7 @@ function endRowDrag() {
 
 async function requestDelete(ids) {
   if (!ids.length) return;
-  if (state.syncing || state.busy) {
+  if (state.syncing || state.busy || state.exporting || state.pendingExport) {
     busyError();
     return;
   }
@@ -1593,6 +1811,7 @@ function confirmDialog({ title, message, details = [], more = '', confirmText = 
     els.modalTitle.textContent = title;
     els.modalText.textContent = message;
     els.modalIcon.innerHTML = danger ? ICONS.trash : ICONS.shield;
+    els.modalIcon.classList.toggle('danger', danger);
     els.modalConfirm.textContent = confirmText;
     els.modalConfirm.className = danger ? 'btn danger' : 'btn';
     els.modalDetails.innerHTML = '';
@@ -1729,6 +1948,7 @@ function bindEvents() {
       event.preventDefault();
       event.stopPropagation();
       if (action.dataset.act === 'open') openChat(id);
+      if (action.dataset.act === 'export') openExportDialog(id);
       if (action.dataset.act === 'move') openMoveDialog([id]);
       if (action.dataset.act === 'delete') requestDelete([id]);
       return;
@@ -1919,9 +2139,22 @@ function bindEvents() {
     }
   });
 
+  // Export dialog
+  els.exportCancel.addEventListener('click', () => closeExportDialog());
+  els.exportBackdrop.addEventListener('click', (event) => {
+    if (event.target === els.exportBackdrop) closeExportDialog();
+  });
+  els.exportMarkdown.addEventListener('click', () => startExport('markdown'));
+  els.exportPdf.addEventListener('click', () => startExport('pdf'));
+
   // Keyboard shortcuts
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+      if (!els.exportBackdrop.hidden) {
+        event.preventDefault();
+        closeExportDialog();
+        return;
+      }
       if (!els.moveBackdrop.hidden) {
         event.preventDefault();
         hideMoveDialog();
@@ -1948,7 +2181,7 @@ function bindEvents() {
       return;
     }
 
-    if (!els.modalBackdrop.hidden || !els.moveBackdrop.hidden) return;
+    if (!els.modalBackdrop.hidden || !els.moveBackdrop.hidden || !els.exportBackdrop.hidden) return;
     if (isTyping()) return;
 
     if (event.key === '/') {

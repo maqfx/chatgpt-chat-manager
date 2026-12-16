@@ -1,10 +1,10 @@
 # ChatGPT Chat Manager
 
-**One fast window for your entire ChatGPT history.** Browse, search, filter, organize into Projects, and bulk-archive or delete chats – without scrolling the sidebar.
+**One fast window for your entire ChatGPT history.** Browse, search, filter, organize into Projects, export a clean copy, and bulk-archive or delete chats – without scrolling the sidebar.
 
 ![ChatGPT Chat Manager dashboard](screenshots/dashboard.png)
 
-![Version](https://img.shields.io/badge/version-1.1.0-2ea44f)
+![Version](https://img.shields.io/badge/version-1.2.0-2ea44f)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Chrome](https://img.shields.io/badge/Chrome-116%2B-4285F4?logo=googlechrome&logoColor=white)
 ![No dependencies](https://img.shields.io/badge/dependencies-none-success)
@@ -20,6 +20,7 @@ ChatGPT's own sidebar is fine for the last twenty chats and painful for the rest
 - Everything in one list – Recents, every Project, archived chats, and Custom GPT chats.
 - Instant search and filters, not a conversation-by-conversation hunt.
 - Safe bulk actions with visible progress and a real confirmation step.
+- Export any chat as Markdown or a print-ready PDF view.
 - Local-only. No developer account, no server, no analytics.
 
 ## Features
@@ -40,6 +41,14 @@ ChatGPT's own sidebar is fine for the last twenty chats and painful for the rest
 - **Create a project** directly from the dialog, with or without chats selected.
 - **Stable project colors** so each Project is easy to spot in the list and sidebar.
 
+### Export any chat
+
+- **Download Markdown** – saves the full conversation as a `.md` file with a title, source link, date, and Project metadata.
+- **Print / Save as PDF** – opens a clean print view, then choose **Save as PDF** in Chrome's print dialog.
+- **Fetched on demand** – messages are read from ChatGPT only when you export and are never added to the local cache.
+- **Readable formatting** – headings, lists, tables, code blocks, quotes, and links render cleanly in the print view.
+- **Text-first** – image and attachment references are shown as placeholders; binary files are not downloaded yet.
+
 ### Clean up safely
 
 - **Multi-select** – click, shift-click for ranges, or select all.
@@ -53,6 +62,7 @@ ChatGPT's own sidebar is fine for the last twenty chats and painful for the rest
 
 - Chat metadata is cached in `chrome.storage.local` for instant loads.
 - The cache is tied to the signed-in ChatGPT account and is not shown to a different account.
+- Message bodies are fetched only when you export a chat and are not stored in the cache.
 - Incremental rendering for very large histories.
 - Keyboard shortcuts, dark mode, and a proper full-page tab.
 - No build step, no dependencies, no remote code.
@@ -62,6 +72,8 @@ ChatGPT's own sidebar is fine for the last twenty chats and painful for the rest
 Screenshots use demo data.
 
 ![Moving chats into a project](screenshots/move.png)
+
+![Exporting a chat](screenshots/export.png)
 
 ![Bulk action progress](screenshots/progress.png)
 
@@ -93,6 +105,7 @@ The store listing is being finalized. Until it is public, use the source install
 3. Click a year or month header to collapse it. Use the toolbar toggle to collapse or expand everything.
 4. Select chats, then move, archive, or delete them from the bar at the bottom.
 5. Drag one or more rows onto a Project in the sidebar for the fastest move.
+6. Hover a row and click the download icon to export that chat as Markdown or a print-ready PDF view.
 
 ### Keyboard shortcuts
 
@@ -115,6 +128,7 @@ The extension uses ChatGPT's own internal web endpoints with your existing sessi
 - `GET /backend-api/gizmos/snorlax/sidebar` – your Projects
 - `GET /backend-api/gizmos/{id}/conversations` – chats inside a Project (deep scan)
 - `POST /backend-api/projects` – `{ name, instructions: "" }` creates a Project
+- `GET /backend-api/conversation/{id}` – full conversation, fetched only when you export a chat
 - `PATCH /backend-api/conversation/{id}` – `{ is_visible: false }` to delete, `{ is_archived: true|false }` to archive/unarchive, `{ gizmo_id }` to move into or out of a Project
 
 Requests are made from the extension's service worker. If ChatGPT/Cloudflare rejects them, the extension retries once from the context of a real `chatgpt.com` tab.
@@ -124,7 +138,8 @@ Requests are made from the extension's service worker. If ChatGPT/Cloudflare rej
 ## Privacy
 
 - Chats are fetched directly from `chatgpt.com` using your own logged-in session.
-- Chat metadata is cached locally in `chrome.storage.local`: chat IDs, titles, created and updated dates, archived state, and Project or Custom GPT names and IDs. Message bodies and attachments are not stored.
+- Chat metadata is cached locally in `chrome.storage.local`: chat IDs, titles, created and updated dates, archived state, and Project or Custom GPT names and IDs.
+- Message bodies and attachments are not stored in the cache. When you export a chat, its messages are fetched from ChatGPT on demand to build the Markdown file or print view and are not written to extension storage.
 - The cache is tied to the account that produced it and is shown only after the current ChatGPT account is confirmed. If the account cannot be confirmed, the saved cache is discarded rather than displayed.
 - UI preferences are stored locally in the extension.
 - The access token is held in memory only and is never written to disk or sent anywhere except to `chatgpt.com`.
@@ -137,6 +152,7 @@ See [PRIVACY.md](PRIVACY.md) for the full policy.
 - **Internal endpoints.** OpenAI can change or block them at any time. The extension may stop working until the crawler is updated.
 - **Moving a Custom GPT chat into a Project turns it into a standard chat.** ChatGPT keeps the GPT association in the same `gizmo_id` field. Regular project chats can be moved back to **Unsorted**.
 - **Deletes are permanent.** They use ChatGPT's soft delete and cannot be undone from this extension.
+- **Exports are text-first.** Markdown and print exports include message text and placeholders for image or attachment references. Binary attachments are not downloaded yet.
 - **Rate limits.** Bulk actions use a small concurrency limit, but very large jobs can still trip ChatGPT's throttling.
 - **Workspace switching** is not exposed separately; the extension reads the account currently active at chatgpt.com.
 - **Year grouping** uses a chat's updated date, or its created date when you sort by creation.
@@ -158,6 +174,7 @@ Useful checks:
 ```bash
 node --check background.js
 node --check manager.js
+node --check print.js
 ```
 
 Regenerate the PNG icons with:
