@@ -2,6 +2,16 @@
 
 All notable changes to ChatGPT Chat Manager are documented here. This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-17
+
+### Fixed
+
+- An open manager now re-verifies the signed-in ChatGPT account on focus, when returning to the tab, and periodically. If the session switches to another account or signs out, displayed chats and cached metadata are cleared without waiting for a manual refresh or close.
+
+### Security
+
+- Watch-mode identity checks reuse an existing `chatgpt.com` tab only and never open a new background tab. Owned fallback tabs are closed after identity checks.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

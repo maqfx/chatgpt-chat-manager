@@ -130,7 +130,7 @@ async function readSessionDirect() {
   }
 }
 
-async function getSession(force = false) {
+async function getSession(force = false, { createBridgeTab = true } = {}) {
   if (sessionLoaded && !force) {
     return { token: tokenCache, accountId: accountIdCache };
   }
@@ -146,7 +146,7 @@ async function getSession(force = false) {
 
   if (!data) {
     try {
-      const res = await bridgeFetch('/api/auth/session');
+      const res = await bridgeFetch('/api/auth/session', {}, { createBridgeTab });
       if (!res.ok) throw new ApiError(`Could not read your ChatGPT session (HTTP ${res.status}).`, res.status);
       data = await res.json();
     } catch (err) {
@@ -212,7 +212,7 @@ function waitForTab(tabId, timeout) {
 
 let bridgeTask = null;
 
-function ensureBridgeTab() {
+function ensureBridgeTab({ create = true } = {}) {
   if (bridgeTabId != null) return Promise.resolve(bridgeTabId);
   if (bridgeTask) return bridgeTask;
 
@@ -224,6 +224,8 @@ function ensureBridgeTab() {
       bridgeOwned = false;
       return bridgeTabId;
     }
+
+    if (!create) return null;
 
     const tab = await chrome.tabs.create({ url: `${ORIGIN}/`, active: false });
     if (!tab || tab.id == null) throw new ApiError('Could not open a tab to chatgpt.com.');
@@ -247,7 +249,7 @@ async function executeInTab(tabId, relPath, opts) {
   return out && out[0] ? out[0].result : null;
 }
 
-async function bridgeFetch(relPath, { method = 'GET', body = null, headers = {} } = {}) {
+async function bridgeFetch(relPath, { method = 'GET', body = null, headers = {} } = {}, { createBridgeTab = true } = {}) {
   assertAllowedRequest(relPath, method);
   const h = { accept: 'application/json', ...headers };
   if (body != null) h['content-type'] = 'application/json';
@@ -255,13 +257,17 @@ async function bridgeFetch(relPath, { method = 'GET', body = null, headers = {} 
 
   let result;
   try {
-    result = await executeInTab(await ensureBridgeTab(), relPath, opts);
+    const tabId = await ensureBridgeTab({ create: createBridgeTab });
+    if (tabId == null) throw new ApiError('No open chatgpt.com tab is available for the fallback request.');
+    result = await executeInTab(tabId, relPath, opts);
   } catch (err) {
     // The tab may have been closed or reloaded — retry once with a fresh one.
     bridgeTabId = null;
     bridgeOwned = false;
     try {
-      result = await executeInTab(await ensureBridgeTab(), relPath, opts);
+      const tabId = await ensureBridgeTab({ create: createBridgeTab });
+      if (tabId == null) throw new ApiError('No open chatgpt.com tab is available for the fallback request.');
+      result = await executeInTab(tabId, relPath, opts);
     } catch (again) {
       throw new ApiError(`Could not reach chatgpt.com: ${(again && again.message) || again}`);
     }
@@ -940,10 +946,12 @@ chrome.runtime.onConnect.addListener((port) => {
 
     if (msg.type === 'identity') {
       try {
-        const session = await getSession(true);
+        const session = await getSession(true, { createBridgeTab: !msg.watch });
         send({ type: 'identity', accountId: session.accountId || '' });
       } catch {
         send({ type: 'identity', accountId: '' });
+      } finally {
+        await closeOwnedBridge();
       }
       return;
     }

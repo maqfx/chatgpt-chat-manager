@@ -2,7 +2,7 @@
 
 **ChatGPT Chat Manager** is a local-only browser extension. This policy explains what it accesses, where that data goes, and what it stores.
 
-Last updated: December 16, 2026
+Last updated: December 17, 2026
 
 ## Summary
 
@@ -28,7 +28,7 @@ During normal browsing and syncing, the extension does **not** read or store the
 ## Where data is stored
 
 - Conversation metadata, project names and IDs, and the account key are stored in `chrome.storage.local` on your device.
-- The cache is bound to the account that produced it. On startup it is shown only after the current ChatGPT account is confirmed. If the account is different, or cannot be confirmed, the saved cache is discarded and a new sync begins.
+- The cache is bound to the account that produced it. On startup it is shown only after the current ChatGPT account is confirmed. If the account is different, or cannot be confirmed, the saved cache is discarded and a new sync begins. While the manager remains open, it re-checks the active account when it regains focus, when returning to the tab, and periodically; a different or unverified session clears the displayed metadata and stored cache.
 - UI preferences are stored locally in the extension page: sort order and collapsed groups in the manager page's `localStorage`, and the deep-scan preference in `chrome.storage.local`.
 - Exported Markdown files are saved wherever your browser saves downloads. The print view exists only in a temporary extension tab and is discarded when you close it. Message content fetched for an export is not written to `chrome.storage.local` or `localStorage`.
 - The access token is held in memory only. It is never written to disk by the extension.

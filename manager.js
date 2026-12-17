@@ -474,7 +474,7 @@ function send(message) {
   }
 }
 
-function requestIdentity() {
+function requestIdentity(watch = false) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (accountId) => {
@@ -486,15 +486,16 @@ function requestIdentity() {
     };
     const timer = setTimeout(() => finish(''), 6000);
     state.identityWaiter = finish;
-    if (!send({ type: 'identity' })) finish('');
+    const message = watch ? { type: 'identity', watch: true } : { type: 'identity' };
+    if (!send(message)) finish('');
   });
 }
 
-async function resolveIdentity() {
+async function resolveIdentity(watch = false) {
   if (state.identityPending) return '';
   state.identityPending = true;
   try {
-    return await requestIdentity();
+    return await requestIdentity(watch);
   } finally {
     state.identityPending = false;
   }
@@ -698,6 +699,32 @@ async function refresh(verifiedAccountId) {
     setError('Could not reach the extension background worker. Try reloading the extension.');
     renderStatus();
     renderProgress();
+  }
+}
+
+async function checkActiveAccount() {
+  if (state.unloaded || document.hidden || !state.chats.length) return;
+  if (state.syncing || state.busy || state.identityPending || state.exporting || state.pendingExport) return;
+
+  const previous = state.accountId;
+  const accountId = await resolveIdentity(true);
+  if (state.unloaded || !state.chats.length) return;
+  if (accountId && accountId === state.accountId) return;
+
+  // The browser session now belongs to another account, or it can no longer
+  // be verified. Drop the old account's data without waiting for a refresh.
+  if (!els.exportBackdrop.hidden) closeExportDialog();
+  if (!els.moveBackdrop.hidden) hideMoveDialog();
+  if (!els.modalBackdrop.hidden) closeModal(false);
+  clearLocalChats();
+
+  if (accountId) {
+    if (previous && previous !== accountId) {
+      toast('ChatGPT account changed. Loading chats for the current account…', 'info', 3600);
+    }
+    refresh(accountId);
+  } else {
+    setError('ChatGPT session ended or changed. Sign in at chatgpt.com, then refresh.');
   }
 }
 
@@ -2219,6 +2246,30 @@ function bindEvents() {
   // Undo accidental close of the page mid-sync is handled by the worker.
   window.addEventListener('resize', updateStickyOffset);
 
+  // Re-verify the active ChatGPT account while the manager stays open, so a
+  // session switch or sign-out clears the displayed history without requiring
+  // a manual refresh.
+  let accountCheckTimer = 0;
+  const scheduleAccountCheck = (delay = 300) => {
+    clearTimeout(accountCheckTimer);
+    accountCheckTimer = setTimeout(() => checkActiveAccount(), delay);
+  };
+  setInterval(() => {
+    checkActiveAccount();
+  }, 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) scheduleAccountCheck(0);
+  });
+  window.addEventListener('focus', () => scheduleAccountCheck(0));
+  if (chrome.tabs && chrome.tabs.onUpdated) {
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      if (!changeInfo.url && changeInfo.status !== 'complete') return;
+      if (tab && typeof tab.url === 'string' && tab.url.startsWith('https://chatgpt.com')) {
+        scheduleAccountCheck(600);
+      }
+    });
+  }
+
   window.addEventListener('pagehide', () => {
     state.unloaded = true;
   });
@@ -2227,6 +2278,7 @@ function bindEvents() {
     if (state.unloaded) {
       state.unloaded = false;
       if (!state.port) connect();
+      checkActiveAccount();
     }
   });
 }

@@ -4,7 +4,7 @@
 
 ![ChatGPT Chat Manager dashboard](screenshots/dashboard.png)
 
-![Version](https://img.shields.io/badge/version-1.2.0-2ea44f)
+![Version](https://img.shields.io/badge/version-1.2.1-2ea44f)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Chrome](https://img.shields.io/badge/Chrome-116%2B-4285F4?logo=googlechrome&logoColor=white)
 ![No dependencies](https://img.shields.io/badge/dependencies-none-success)
@@ -140,7 +140,7 @@ Requests are made from the extension's service worker. If ChatGPT/Cloudflare rej
 - Chats are fetched directly from `chatgpt.com` using your own logged-in session.
 - Chat metadata is cached locally in `chrome.storage.local`: chat IDs, titles, created and updated dates, archived state, and Project or Custom GPT names and IDs.
 - Message bodies and attachments are not stored in the cache. When you export a chat, its messages are fetched from ChatGPT on demand to build the Markdown file or print view and are not written to extension storage.
-- The cache is tied to the account that produced it and is shown only after the current ChatGPT account is confirmed. If the account cannot be confirmed, the saved cache is discarded rather than displayed.
+- The cache is tied to the account that produced it and is shown only after the current ChatGPT account is confirmed. If the account cannot be confirmed, the saved cache is discarded rather than displayed. While the manager stays open, it re-checks the active account and clears the displayed history on an account switch or sign-out.
 - UI preferences are stored locally in the extension.
 - The access token is held in memory only and is never written to disk or sent anywhere except to `chatgpt.com`.
 - No analytics, telemetry, remote server, or third-party code.
